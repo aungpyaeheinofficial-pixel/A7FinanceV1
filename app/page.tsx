@@ -10,6 +10,8 @@ import Header from './components/Header';
 import HeroSection from './components/HeroSection';
 import QuickActionCards from './components/QuickActionCards';
 import ChatInput from './components/ChatInput';
+import AnalyticsDashboard from './components/AnalyticsDashboard';
+import { CalculatedFinancials } from '../lib/financialCalculations';
 
 // ============ CHAT MESSAGE COMPONENT ============
 function ChatMessage({ message }: { message: Message }) {
@@ -75,6 +77,7 @@ export default function Home() {
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [activeSection, setActiveSection] = useState('chat');
   const [imageFile, setImageFile] = useState<File | null>(null);
+  const [financialData, setFinancialData] = useState<CalculatedFinancials | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -163,13 +166,20 @@ export default function Home() {
       <Sidebar activeSection={activeSection} onNavigate={setActiveSection} />
 
       <main className="flex flex-col flex-1 md:ml-[180px] min-h-screen">
-        <Header 
-          deepThinkMode={deepThinkMode} 
-          onToggleDeepThink={() => setDeepThinkMode(!deepThinkMode)} 
-        />
+        {activeSection === 'analytics' ? (
+          <AnalyticsDashboard 
+            financialData={financialData}
+            onDataUpdate={setFinancialData}
+          />
+        ) : (
+          <>
+            <Header 
+              deepThinkMode={deepThinkMode} 
+              onToggleDeepThink={() => setDeepThinkMode(!deepThinkMode)} 
+            />
 
-        {/* Chat Area */}
-        <div className="flex-1 overflow-y-auto pb-32">
+            {/* Chat Area */}
+            <div className="flex-1 overflow-y-auto pb-32">
           {messages.length === 0 ? (
             <div>
               <HeroSection />
@@ -218,6 +228,8 @@ export default function Home() {
           onImageClear={handleImageClear}
           deepThinkMode={deepThinkMode}
         />
+          </>
+        )}
       </main>
     </div>
   );

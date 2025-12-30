@@ -42,6 +42,10 @@
     "**/*.tsx"
   ],
   "exclude": [
-    "node_modules"
+    "node_modules",
+    "vite.config.ts",
+    "App.tsx",
+    "index.tsx",
+    "index.html"
   ]
 }

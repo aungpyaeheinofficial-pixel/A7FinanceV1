@@ -46,8 +46,7 @@ export async function GET(req: NextRequest) {
     try {
       const { data: documents, error: documentsError } = await supabase
         .from('documents')
-        .select('metadata, created_at')
-        .order('created_at', { ascending: false })
+        .select('id, metadata')
         .limit(1000); // Limit to avoid memory issues
 
       if (documentsError) {
@@ -69,7 +68,7 @@ export async function GET(req: NextRequest) {
             category: meta.category || 'General',
             chunks: meta.total_chunks || 1,
             status: 'indexed',
-            created_at: doc.created_at || meta.uploaded_at || new Date().toISOString(),
+            created_at: meta.uploaded_at || meta.created_at || new Date().toISOString(),
           };
         } else {
           // Update chunks count if this document has more chunks

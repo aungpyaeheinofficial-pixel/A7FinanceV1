@@ -10,7 +10,14 @@ import {
   Check,
   ArrowLeft,
   Database,
-  Settings
+  Settings,
+  Globe,
+  ExternalLink,
+  Eye,
+  X,
+  RefreshCw,
+  BarChart3,
+  Clock
 } from 'lucide-react';
 
 // ============ TYPES ============
@@ -49,10 +56,94 @@ export default function KnowledgePage() {
   const [documents, setDocuments] = useState<KnowledgeDocument[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'knowledge' | 'data' | 'settings'>('knowledge');
+  
+  // Web Scraper State
+  const [scrapeUrl, setScrapeUrl] = useState('');
+  const [isScraping, setIsScraping] = useState(false);
+  const [scrapeError, setScrapeError] = useState<string | null>(null);
+  const [scrapedData, setScrapedData] = useState<{
+    title: string;
+    text: string;
+    summary: string;
+    tags: string[];
+    url: string;
+  } | null>(null);
+  const [showPreview, setShowPreview] = useState(false);
+
+  // Automated Scraping State
+  const [isAutoScraping, setIsAutoScraping] = useState(false);
+  const [scrapingStats, setScrapingStats] = useState<{
+    totalSources: number;
+    lastScrape: string | null;
+    totalContent: number;
+  } | null>(null);
 
   useEffect(() => {
     fetchDocuments();
+    fetchScrapingStats();
   }, []);
+
+  async function fetchScrapingStats() {
+    try {
+      const response = await fetch('/api/admin/scrape/automated');
+      if (response.ok) {
+        const data = await response.json();
+        if (data.stats) {
+          setScrapingStats(data.stats);
+        } else {
+          // Set default stats if API returns success but no stats
+          setScrapingStats({
+            totalSources: 4,
+            lastScrape: null,
+            totalContent: 0
+          });
+        }
+      } else {
+        // Set default stats on error
+        setScrapingStats({
+          totalSources: 4,
+          lastScrape: null,
+          totalContent: 0
+        });
+      }
+    } catch (error) {
+      console.error('Failed to fetch scraping stats:', error);
+      // Set default stats on error
+      setScrapingStats({
+        totalSources: 4,
+        lastScrape: null,
+        totalContent: 0
+      });
+    }
+  }
+
+  async function triggerAutomatedScraping() {
+    setIsAutoScraping(true);
+    setScrapeError(null);
+    
+    try {
+      const response = await fetch('/api/admin/scrape/automated', {
+        method: 'POST',
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.error || 'Failed to trigger scraping');
+      }
+
+      // Refresh stats after a delay
+      setTimeout(() => {
+        fetchScrapingStats();
+        fetchDocuments();
+      }, 5000);
+    } catch (error: any) {
+      console.error('Auto scraping failed:', error);
+      setScrapeError(error.message || 'Failed to trigger automated scraping');
+    } finally {
+      setIsAutoScraping(false);
+    }
+  }
 
   // ============ DATA FETCHING ============
 
@@ -183,6 +274,102 @@ export default function KnowledgePage() {
     }
   }
 
+  // ============ WEB SCRAPER HANDLERS ============
+
+  async function handleScrape() {
+    if (!scrapeUrl.trim()) {
+      setScrapeError('Please enter a URL');
+      return;
+    }
+
+    setIsScraping(true);
+    setScrapeError(null);
+    setScrapedData(null);
+    setShowPreview(false);
+
+    try {
+      const response = await fetch('/api/admin/scrape', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ url: scrapeUrl }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.error || 'Failed to scrape URL');
+      }
+
+      if (result.success && result.data) {
+        setScrapedData(result.data);
+        setShowPreview(true);
+      } else {
+        throw new Error('Invalid response from scraper');
+      }
+    } catch (error: any) {
+      console.error('Scrape failed:', error);
+      setScrapeError(error.message || 'Failed to scrape URL. Please check the URL and try again.');
+    } finally {
+      setIsScraping(false);
+    }
+  }
+
+  async function handleSaveScraped() {
+    if (!scrapedData) return;
+
+    setIsUploading(true);
+    setUploadError(null);
+
+    try {
+      const response = await fetch('/api/admin/ingest', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          title: scrapedData.title,
+          category: scrapedData.tags.length > 0 ? scrapedData.tags[0] : 'General',
+          content: scrapedData.text,
+        }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({ error: 'Upload failed' }));
+        throw new Error(errorData.error || errorData.message || 'Upload failed');
+      }
+
+      const result = await response.json();
+
+      if (!result.success) {
+        throw new Error(result.error || 'Upload failed');
+      }
+
+      // Reset scraper state
+      setScrapedData(null);
+      setShowPreview(false);
+      setScrapeUrl('');
+      
+      // Refresh documents
+      fetchDocuments();
+      
+      // Show success
+      setUploadSuccess(true);
+      setChunksCreated(result.chunks || 0);
+      
+      setTimeout(() => {
+        setUploadSuccess(false);
+        setChunksCreated(0);
+      }, 3000);
+    } catch (error: any) {
+      console.error('Save failed:', error);
+      setUploadError(error.message || 'Failed to save scraped content');
+    } finally {
+      setIsUploading(false);
+    }
+  }
+
   // ============ DELETE HANDLER ============
 
   async function handleDelete(id: string) {
@@ -283,6 +470,283 @@ export default function KnowledgePage() {
       {/* Main Content */}
       <main className="pt-[146px] pb-12">
         <div className="max-w-6xl mx-auto px-4 md:px-8">
+          {/* Automated Scraping Card */}
+          <div className="bg-white border border-gray-200 rounded-xl p-6 md:p-8 shadow-sm mb-6 animate-fade-in">
+            <div className="flex items-start gap-4 mb-6">
+              <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-green-500 to-emerald-600 flex items-center justify-center flex-shrink-0">
+                <RefreshCw className="w-6 h-6 text-white" />
+              </div>
+              <div className="flex-1">
+                <h2 className="text-xl font-bold text-gray-900 mb-1">Automated Data Collection</h2>
+                <p className="text-sm text-gray-500">Automatically scrape Myanmar financial sources daily</p>
+              </div>
+            </div>
+
+            {scrapingStats ? (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+                <div className="bg-gray-50 rounded-lg p-4">
+                  <div className="flex items-center gap-2 mb-2">
+                    <BarChart3 className="w-5 h-5 text-gray-600" />
+                    <span className="text-sm font-medium text-gray-700">Sources</span>
+                  </div>
+                  <p className="text-2xl font-bold text-gray-900">{scrapingStats.totalSources}</p>
+                  <p className="text-xs text-gray-500 mt-1">Monitored sources</p>
+                </div>
+
+                <div className="bg-gray-50 rounded-lg p-4">
+                  <div className="flex items-center gap-2 mb-2">
+                    <FileText className="w-5 h-5 text-gray-600" />
+                    <span className="text-sm font-medium text-gray-700">Content</span>
+                  </div>
+                  <p className="text-2xl font-bold text-gray-900">{scrapingStats.totalContent}</p>
+                  <p className="text-xs text-gray-500 mt-1">Total scraped items</p>
+                </div>
+
+                <div className="bg-gray-50 rounded-lg p-4">
+                  <div className="flex items-center gap-2 mb-2">
+                    <Clock className="w-5 h-5 text-gray-600" />
+                    <span className="text-sm font-medium text-gray-700">Last Run</span>
+                  </div>
+                  <p className="text-sm font-bold text-gray-900">
+                    {scrapingStats.lastScrape 
+                      ? new Date(scrapingStats.lastScrape).toLocaleString('en-US', {
+                          month: 'short',
+                          day: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit'
+                        })
+                      : 'Never'}
+                  </p>
+                  <p className="text-xs text-gray-500 mt-1">Automated scraping</p>
+                </div>
+              </div>
+            ) : (
+              <div className="mb-6 p-4 bg-gray-50 rounded-lg">
+                <p className="text-sm text-gray-500">Loading statistics...</p>
+              </div>
+            )}
+
+            <div className="flex items-center gap-4">
+              <button
+                onClick={triggerAutomatedScraping}
+                disabled={isAutoScraping}
+                className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 text-white font-medium rounded-lg transition-all shadow-sm hover:shadow-md disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {isAutoScraping ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Scraping...
+                  </>
+                ) : (
+                  <>
+                    <RefreshCw className="w-4 h-4" />
+                    Run Now
+                  </>
+                )}
+              </button>
+
+              <button
+                onClick={fetchScrapingStats}
+                className="flex items-center gap-2 px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium rounded-lg transition-colors"
+              >
+                <RefreshCw className="w-4 h-4" />
+                Refresh Stats
+              </button>
+
+              <div className="flex-1"></div>
+
+              <div className="text-xs text-gray-500">
+                <p>Sources: CBM, Ministry of Commerce, Myanmar Times</p>
+                <p className="mt-1">Runs automatically daily at 2 AM</p>
+              </div>
+            </div>
+
+            {scrapeError && (
+              <div className="mt-4 bg-red-50 border border-red-200 rounded-lg p-4 flex items-start gap-3">
+                <X className="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-medium text-red-900 text-sm">Error</p>
+                  <p className="text-xs text-red-700 mt-1">{scrapeError}</p>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Web Scraper Card */}
+          <div className="bg-white border border-gray-200 rounded-xl p-6 md:p-8 shadow-sm mb-6 animate-fade-in">
+            {/* Card Header */}
+            <div className="flex items-start gap-4 mb-6">
+              <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-purple-500 via-purple-500 to-pink-600 flex items-center justify-center flex-shrink-0">
+                <Globe className="w-6 h-6 text-white" />
+              </div>
+              <div className="flex-1">
+                <h2 className="text-xl font-bold text-gray-900 mb-1">Web Scraper Tool</h2>
+                <p className="text-sm text-gray-500">Extract content from web pages or PDFs and add to knowledge base</p>
+              </div>
+            </div>
+
+            {/* Scraper Form */}
+            <div className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Target URL
+                </label>
+                <div className="flex gap-3">
+                  <input
+                    type="url"
+                    value={scrapeUrl}
+                    onChange={(e) => setScrapeUrl(e.target.value)}
+                    placeholder="https://example.com/article or https://example.com/document.pdf"
+                    className="flex-1 px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 transition-all text-gray-900"
+                    disabled={isScraping}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleScrape}
+                    disabled={isScraping || !scrapeUrl.trim()}
+                    className="px-6 py-3 bg-gradient-to-r from-purple-500 to-purple-600 hover:from-purple-600 hover:to-purple-700 text-white font-medium rounded-lg flex items-center gap-2 transition-all shadow-sm hover:shadow-md disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {isScraping ? (
+                      <>
+                        <Loader2 className="w-5 h-5 animate-spin" />
+                        Scraping...
+                      </>
+                    ) : (
+                      <>
+                        <Globe className="w-5 h-5" />
+                        Scrape & Embed
+                      </>
+                    )}
+                  </button>
+                </div>
+                <p className="mt-2 text-xs text-gray-500">
+                  Supports HTML web pages and PDF documents. Content will be cleaned, analyzed, and ready for review.
+                </p>
+              </div>
+
+              {/* Error Message */}
+              {scrapeError && (
+                <div className="bg-red-50 border border-red-200 rounded-lg p-4 flex items-start gap-3">
+                  <svg className="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                  <div>
+                    <p className="font-medium text-red-900 text-sm">Scraping Failed</p>
+                    <p className="text-xs text-red-700 mt-1">{scrapeError}</p>
+                  </div>
+                </div>
+              )}
+
+              {/* Preview Section */}
+              {showPreview && scrapedData && (
+                <div className="border border-gray-200 rounded-lg p-6 bg-gray-50">
+                  <div className="flex items-start justify-between mb-4">
+                    <div className="flex-1">
+                      <div className="flex items-center gap-2 mb-2">
+                        <CheckCircle className="w-5 h-5 text-green-600" />
+                        <h3 className="text-lg font-semibold text-gray-900">Scraped Content Preview</h3>
+                      </div>
+                      <a
+                        href={scrapedData.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-sm text-blue-600 hover:text-blue-700 flex items-center gap-1"
+                      >
+                        <ExternalLink className="w-4 h-4" />
+                        {scrapedData.url}
+                      </a>
+                    </div>
+                    <button
+                      onClick={() => setShowPreview(false)}
+                      className="text-gray-400 hover:text-gray-600 transition-colors"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+
+                  {/* Title */}
+                  <div className="mb-4">
+                    <label className="block text-xs font-medium text-gray-600 mb-1">Title</label>
+                    <p className="text-base font-semibold text-gray-900">{scrapedData.title}</p>
+                  </div>
+
+                  {/* Summary */}
+                  {scrapedData.summary && (
+                    <div className="mb-4">
+                      <label className="block text-xs font-medium text-gray-600 mb-1">Summary</label>
+                      <p className="text-sm text-gray-700 bg-white p-3 rounded border border-gray-200">{scrapedData.summary}</p>
+                    </div>
+                  )}
+
+                  {/* Tags */}
+                  {scrapedData.tags.length > 0 && (
+                    <div className="mb-4">
+                      <label className="block text-xs font-medium text-gray-600 mb-2">Auto-Generated Tags</label>
+                      <div className="flex flex-wrap gap-2">
+                        {scrapedData.tags.map((tag, index) => (
+                          <span
+                            key={index}
+                            className="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-purple-100 text-purple-700 border border-purple-200"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Text Preview */}
+                  <div className="mb-4">
+                    <label className="block text-xs font-medium text-gray-600 mb-2">
+                      Extracted Text ({scrapedData.text.length.toLocaleString()} characters)
+                    </label>
+                    <div className="bg-white border border-gray-200 rounded-lg p-4 max-h-64 overflow-y-auto">
+                      <p className="text-sm text-gray-700 whitespace-pre-wrap font-mono">
+                        {scrapedData.text.substring(0, 2000)}
+                        {scrapedData.text.length > 2000 && (
+                          <span className="text-gray-400">... (truncated, full text will be saved)</span>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Action Buttons */}
+                  <div className="flex gap-3">
+                    <button
+                      type="button"
+                      onClick={handleSaveScraped}
+                      disabled={isUploading}
+                      className="flex-1 bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white font-medium py-3 px-6 rounded-lg flex items-center justify-center gap-2 transition-all shadow-sm hover:shadow-md disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {isUploading ? (
+                        <>
+                          <Loader2 className="w-5 h-5 animate-spin" />
+                          Saving...
+                        </>
+                      ) : (
+                        <>
+                          <Upload className="w-5 h-5" />
+                          Save to Knowledge Base
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setScrapedData(null);
+                        setShowPreview(false);
+                        setScrapeUrl('');
+                      }}
+                      className="px-6 py-3 border border-gray-300 text-gray-700 font-medium rounded-lg hover:bg-gray-50 transition-colors"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
           {/* Upload Knowledge Card */}
           <div className="bg-white border border-gray-200 rounded-xl p-6 md:p-8 shadow-sm mb-6 animate-fade-in">
             {/* Card Header */}
